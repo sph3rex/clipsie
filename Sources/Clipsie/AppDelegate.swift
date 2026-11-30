@@ -996,7 +996,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Histor
         guard let info = notification.userInfo as? [String: String], let id = info["id"], !answeredRequests.contains(id) else { return }
         answeredRequests = Array((answeredRequests + [id]).suffix(50))
         CLI.answer(id, done: false)
-        let finish = { (result: Result<String, Error>) in
+        let respond: (Result<String, Error>) -> Void = { result in
             switch result {
             case .success(let message): CLI.answer(id, done: true, message: message)
             case .failure(let error): CLI.answer(id, done: true, ok: false, message: "\(error)")
@@ -1005,15 +1005,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Histor
         switch info["command"] {
         case "show"?:
             if !history.isVisible { toggleHistory() }
-            finish(.success(""))
+            respond(.success(""))
         case "reload"?:
             reloadSettings()
-            finish(.success(""))
+            respond(.success(""))
         case "import"?:
-            guard let path = info["path"] else { return finish(.failure(StoreError(description: "no file"))) }
-            runImport(from: URL(fileURLWithPath: path), completion: finish)
+            guard let path = info["path"] else { return respond(.failure(StoreError(description: "no file"))) }
+            runImport(from: URL(fileURLWithPath: path), completion: respond)
         case "export"?:
-            guard let path = info["path"] else { return finish(.failure(StoreError(description: "no file"))) }
+            guard let path = info["path"] else { return respond(.failure(StoreError(description: "no file"))) }
             NSApp.activate(ignoringOtherApps: true)
             let alert = NSAlert()
             alert.messageText = L("Export your clipboard history?")
@@ -1023,13 +1023,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Histor
             alert.addButton(withTitle: L("Export"))
             alert.addButton(withTitle: L("Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else {
-                return finish(.failure(StoreError(description: "The export was cancelled in Clipsie.")))
+                return respond(.failure(StoreError(description: "The export was cancelled in Clipsie.")))
             }
             store.exportJSON(to: URL(fileURLWithPath: path), allFormats: info["allFormats"] == "1") { result in
-                finish(result.map { "Exported \($0) items to \(path). The file isn't encrypted." })
+                respond(result.map { "Exported \($0) items to \(path). The file isn't encrypted." })
             }
         default:
-            finish(.failure(StoreError(description: "This version of Clipsie doesn't know “\(info["command"] ?? "")”.")))
+            respond(.failure(StoreError(description: "This version of Clipsie doesn't know “\(info["command"] ?? "")”.")))
         }
     }
 

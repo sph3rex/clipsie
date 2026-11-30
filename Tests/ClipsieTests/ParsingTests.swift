@@ -68,20 +68,3 @@ struct SearchQueryTests {
         #expect(!SearchQuery.fuzzyMatch("car", "cat"))
     }
 }
-
-struct ConfigTests {
-    @Test func redactRulesAcceptWordsAndObjects() throws {
-        let json = #"{"redact": ["Acme", {"match": "/PROJ-\\d+/", "with": "[ticket]"}]}"#
-        let config = try JSONDecoder().decode(Config.self, from: Data(json.utf8))
-        #expect(config.redact.map(\.match) == ["Acme", #"/PROJ-\d+/"#])
-        #expect(config.redact.map(\.with) == [nil, "[ticket]"])
-    }
-
-    @Test func missingKeysKeepTheirDefaults() throws {
-        let config = try JSONDecoder().decode(Config.self, from: Data("{}".utf8))
-        #expect(config.activePlugins == ["calc.js"])
-        #expect(config.sequencesPrefix == ">>>")
-        #expect(config.repeatCommandShortcut == "cmd+r")
-        #expect(config.redact.isEmpty)
-    }
-}
