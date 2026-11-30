@@ -1,9 +1,9 @@
 cask "clipsie" do
   arch arm: "arm64", intel: "x86_64"
 
-  version "0.7.2"
-  sha256 arm:   "41b9fb7d4395ea1e14e5ec81983bb80f1e4b40d0dfa0ab7242637084d9b4de33",
-         intel: "14aadd87f4679bec0c69197f3737ff8d7e73ec28b3379685416777f53b26ce95"
+  version "0.8.0"
+  sha256 arm:   "a5ea55c9c4704ec4150c3affbf70f41507ae395525141e2877ad6662f181b00b",
+         intel: "b1f9d48cc538c27d407f556b38498d641857e45e5581ba31c54174fd179b046d"
 
   url "https://github.com/sph3rex/clipsie/releases/download/v#{version}/Clipsie-#{version}-#{arch}.zip"
   name "Clipsie"
