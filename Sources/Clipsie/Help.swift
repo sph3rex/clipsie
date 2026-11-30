@@ -84,6 +84,7 @@ enum Help {
         row("input", "item (default) or none (generators)")
         row("match", "regex the item's text must match")
         row("type", "menu (default) or automatic: runs on every copy; return false to not save it")
+        row("", "or preview: offered at the top of the preview, a click shows its result below the item")
         row("shortcut", "key in this window; globalShortcut works anywhere")
         row("clip.uuid()", "also clip.randomHex(n), clip.randomBase64(n)")
         row("clip.hash('sha256', text)", "md5, sha1, sha256, sha384, sha512")
@@ -92,6 +93,8 @@ enum Help {
         row("clip.log(…)", "to Console.app; item.sourceApp, item.types are there too")
 
         row("types", "text, rich, image, file, link, color, other; default: items with text or files")
+        row("", "also json, jwt, timestamp, base64: text in that format")
+        row("suggest", "true: offered at the top of the preview when it fits the item")
 
         heading("Images")
         note("Image items come with item.image (width, height). Return an image and the output (paste, copy, newItem, replace) is an image too. Built-in: resize, rotate, flip, grayscale, convert, copy as data URL.")

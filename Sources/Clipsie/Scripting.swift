@@ -17,6 +17,7 @@ struct ScriptInput {
 final class ScriptEngine {
     static let commands = ScriptEngine(label: "commands")
     static let plugins = ScriptEngine(label: "plugins")
+    static let decoders = ScriptEngine(label: "decoders")
 
     static var historyProvider: ((Int) -> [String])?
     static var redactions: [[String: String]] = []

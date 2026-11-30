@@ -18,7 +18,7 @@ Clipsie lives in the menu bar and remembers everything you copy: text, formatted
 - **Instant search** over tens of thousands of items, with filters: `app:slack`, `type:image`, `type:link`, `date:week`, `tag:work`, `is:pinned`.
 - **Tags** to keep and group things: tagged items stay in the Tagged list when they leave the history. <kbd>⌘</kbd><kbd>I</kbd> toggles the built-in `important` tag.
 - **Rich previews:** images, files (with Quick Look), colors with their hex/rgb/hsl values, highlighted JSON, links with a clickable title.
-- **Developer helpers in the preview:** JWTs (with their expiry), Unix timestamps, Base64 and URL parameters are decoded below the item; select two items to see their differences line by line; up to three suggested actions that fit the item (Pretty-print JSON, Base64 decode, image actions…) are one click away.
+- **Developer helpers in the preview:** for JWTs (with their expiry), Unix timestamps, Base64, URL parameters and JSON, a decoder is offered at the top of the preview and one click shows the result below the item, with a Copy link; you can add your own decoders in JavaScript; select two items to see their differences line by line; commands you mark with `"suggest": true` are offered one click away when they fit the item (Pretty-print JSON for JSON, Base64 decode for Base64, Open URL for links).
 - **Text in images:** screenshots are searchable by the text in them (recognized on your Mac).
 - **Commands in JavaScript,** run sandboxed: transform an item (trim, change case, hash, Base64, JSON…) or generate something (UUID, password, timestamp), and add your own in a few lines.
 - **Calculator and unit converter** in the search: `15% of 80`, `5 km in miles`, `100 f to c`.
@@ -116,7 +116,15 @@ With several items selected, a command runs once per item and the results are jo
 
 A command with `"output": "paste"` or `"copy"` also saves its result to the history; `"saveOutput": false` skips that (the built-in AI commands below do).
 
-`"types"` limits a command to kinds of items: `text`, `rich`, `image`, `file`, `link`, `color`, `other`. Without it, a command applies to items that have text or files.
+`"types"` limits a command to kinds of items: `text`, `rich`, `image`, `file`, `link`, `color`, `other`, or text in a format: `json`, `jwt`, `timestamp` (Unix, seconds or milliseconds), `base64`. A command with several types applies to items of any of them. Without it, a command applies to items that have text or files. The formats are only checked for commands that ask for them, and only on the item at hand.
+
+`"type": "preview"` makes a decoder: it's offered as a link at the top of the preview for items it fits (up to 1 MB), and clicking it shows its result below the item instead of pasting it, with the command's name as the heading and a **Copy** link next to it. Return text (JSON is shown in colour), `{"value": …, "title": …}` to add to the heading, or `null` for nothing to show. Nothing runs until you click; decoders are JavaScript only, with a 1-second limit (`"timeout"` changes it). Use `"types"` and `"match"` so a decoder is only offered where it makes sense. The built-in ones (“JWT”, “Unix timestamp”, “URL parameters”, “Base64, decoded”, “JSON, formatted”) are written the same way: one of yours with the same name replaces it, and `{"name": "JWT", "enabled": false}` turns it off.
+
+```json
+{"name": "Hex to decimal", "type": "preview", "match": "^\\s*0x[0-9a-fA-F]+\\s*$", "script": "String(parseInt(text, 16))"}
+```
+
+`"suggest": true` shows the command as a one-click suggestion at the top of the preview, for items it applies to (up to three, most used first). For example, Pretty-print JSON with `"types": ["json"]` is suggested only for valid JSON.
 
 ## For AI chats
 
@@ -189,6 +197,24 @@ return { value: hex, title: `${m[1]} = 0x${hex}` };
 ## Settings
 
 Menu bar icon → Configuration → Edit Settings… opens `config.json`: shortcuts, history size, what to record, apps to ignore, per-app paste rules, search mode, plugins, redaction words, web-search buttons and more. **Every option, its default and examples are described in [SETTINGS.md](SETTINGS.md).** Reload with menu bar icon → Reload Settings & Commands. Keys you leave out keep their defaults.
+
+## Command line
+
+Installed with Homebrew, Clipsie also gives you a `clipsie` command. It talks to the running app and starts it if needed. Without Homebrew, link it once yourself: `ln -s /Applications/Clipsie.app/Contents/MacOS/Clipsie /usr/local/bin/clipsie` (or any folder on your `PATH`).
+
+```sh
+clipsie show                          # open the history window
+clipsie import ~/backup.json          # merge a file made with Export
+clipsie export ~/backup.json          # Clipsie asks you to confirm first
+clipsie export ~/backup.json --all-formats
+clipsie reload                        # reload config.json and commands.json
+clipsie config get searchMode         # one setting (or the whole file without a key)
+clipsie config set searchMode fuzzy   # change a setting and reload
+clipsie config set ignoredApps '["com.1password.1password", "com.apple.keychainaccess"]'
+clipsie version
+```
+
+`config set` checks the name and the type of the value against [SETTINGS.md](SETTINGS.md) before it writes, and rewrites `config.json` with its keys sorted. Export always needs a click on **Export** in Clipsie: the history is encrypted, and without that confirmation any program running as you could dump it as plain text with one command.
 
 ## Privacy
 

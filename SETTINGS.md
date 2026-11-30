@@ -4,6 +4,7 @@ All settings live in one file: menu bar icon → Configuration → **Edit Settin
 
 - Clipsie writes the file with every default on first start. You can delete any key: a missing key uses its default, so a small file with only your changes works too.
 - If the file isn't valid JSON, Clipsie says so and runs with all defaults until you fix it.
+- From a terminal: `clipsie config get <key>` and `clipsie config set <key> <value>` (see [Command line](README.md#command-line)) check the value and reload for you.
 - Commands, generators and sequences are not here: they live in `commands.json` (see the [README](README.md#commands)).
 
 **Shortcut format.** Shortcuts are written like `cmd+shift+v`: modifiers `cmd`, `shift`, `alt` (or `opt`), `ctrl`, joined with `+`, and one key: a letter, digit, `space`, `tab`, `enter`, `esc`, `delete`, `left`/`right`/`up`/`down`, `f1`…`f12`, or one of ``- = [ ] ; ' , . / \ ` ``. An empty string `""` turns the shortcut off.

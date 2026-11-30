@@ -33,6 +33,11 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSTab
 
     weak var actions: HistoryActions?
     var commands: [UserCommand] = []
+    var decoders: [UserCommand] = []
+    private var decoderText: String?
+    private var decodedItemID: Int64?
+    private var shownDecoders: [String] = []
+    private var decodedValues: [String] = []
     var plugins: [URL] = []
     var moveItemModifiers: NSEvent.ModifierFlags? = .command
     var quickPasteModifiers: NSEvent.ModifierFlags? = .command {
@@ -1141,7 +1146,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSTab
         }
         store.representations(for: id) { [weak self] reps in
             guard let self, generation == self.previewGeneration else { return }
-            self.showPreview(reps, recognizedText: self.store.ocrText(for: id))
+            self.showPreview(reps, recognizedText: self.store.ocrText(for: id), itemID: id)
         }
     }
 
@@ -1222,10 +1227,16 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSTab
         }
     }
 
-    private func showPreview(_ reps: [Representation]?, recognizedText: String? = nil) {
+    private func showPreview(_ reps: [Representation]?, recognizedText: String? = nil, itemID: Int64? = nil) {
         previewSearchText = reps.flatMap { Content.filePaths($0).isEmpty ? Content.plainText($0) : nil } ?? recognizedText
         updateSearchButtons()
+        decoderText = reps.flatMap(Content.text)
+        let redecode = itemID != nil && itemID == decodedItemID ? shownDecoders : []
+        decodedItemID = itemID
+        shownDecoders = []
+        decodedValues = []
         guard let reps, !reps.isEmpty else {
+            previewGeneration += 1
             setPreviewHeader("")
             previewText.string = ""
             previewImage.image = nil
@@ -1238,7 +1249,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSTab
         let size = ByteCountFormatter.string(fromByteCount: Int64(reps.reduce(0) { $0 + $1.data.count }), countStyle: .file)
         let text = Content.text(reps)
         let tokens = text.map { " · " + L("≈ %@ tokens", NumberFormatter.localizedString(from: NSNumber(value: ($0.utf8.count + 3) / 4), number: .decimal)) } ?? ""
-        setPreviewHeader(Content.typeSummary(reps) + " · " + size + tokens, toolTip: types.joined(separator: "\n"))
+        setPreviewHeader(size + tokens + " · " + Content.typeSummary(reps), toolTip: types.joined(separator: "\n"))
         let image = Content.imageData(reps).flatMap { NSImage(data: $0) }
         if text == nil, recognizedText == nil, let image {
             previewImage.image = image
@@ -1271,36 +1282,83 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSTab
         }
         if let text {
             content.append(richText(for: text, reps: reps, generation: previewGeneration))
-            for section in Decoders.sections(for: text) {
-                content.append(NSAttributedString(string: "\n\n" + section.title + "\n", attributes: [
-                    .font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: NSColor.labelColor,
-                ]))
-                content.append(NSAttributedString(string: section.body, attributes: [
-                    .font: Self.previewFont, .foregroundColor: NSColor.textColor,
-                ]))
-            }
         } else {
             content.append(NSAttributedString(string: recognizedText.map { String($0.prefix(200_000)) } ?? L("(no text)"),
                                               attributes: [.font: Self.previewFont, .foregroundColor: NSColor.textColor]))
         }
         previewText.textStorage?.setAttributedString(content)
         previewText.scrollToBeginningOfDocument(nil)
+        if let text = decoderText {
+            for decoder in redecode.compactMap({ name in decoders.first { $0.name == name } }) {
+                runDecoder(decoder, on: text, scroll: false)
+            }
+        }
+    }
+
+    private func runDecoder(_ decoder: UserCommand, on text: String, scroll: Bool = true) {
+        guard !shownDecoders.contains(decoder.name) else { return }
+        shownDecoders.append(decoder.name)
+        let generation = previewGeneration
+        let source: String
+        do {
+            guard case .javaScript(let script)? = try decoder.engine() else { return }
+            source = script
+        } catch {
+            appendDecoded(title: decoder.displayName, body: "\(error)", color: .secondaryLabelColor, scroll: scroll)
+            return
+        }
+        let input = ScriptInput(text: text, itemID: nil, sourceApp: nil, types: [])
+        ScriptEngine.decoders.run(source, name: decoder.name, input: input, timeout: decoder.timeout) { [weak self] result in
+            guard let self, generation == self.previewGeneration, self.editingItemID == nil else { return }
+            switch result {
+            case .success(.text(let body, let title)) where !body.isEmpty:
+                self.appendDecoded(title: [decoder.displayName, title].compactMap { $0 }.joined(separator: " · "), body: body,
+                                   copyable: true, scroll: scroll)
+            case .failure(let error):
+                self.appendDecoded(title: decoder.displayName, body: error.message, color: .secondaryLabelColor, scroll: scroll)
+            default:
+                self.appendDecoded(title: decoder.displayName, body: L("Nothing to show"), color: .secondaryLabelColor, scroll: scroll)
+            }
+        }
+    }
+
+    private func appendDecoded(title: String, body: String, color: NSColor = .textColor, copyable: Bool = false, scroll: Bool) {
+        guard let storage = previewText.textStorage else { return }
+        let start = storage.length
+        let heading = NSFont.systemFont(ofSize: 11, weight: .semibold)
+        storage.append(NSAttributedString(string: "\n\n" + title, attributes: [.font: heading, .foregroundColor: NSColor.labelColor]))
+        if copyable, let url = URL(string: "\(Self.copyLinkScheme):\(decodedValues.count)") {
+            decodedValues.append(body)
+            storage.append(NSAttributedString(string: "   ", attributes: [.font: heading]))
+            storage.append(NSAttributedString(string: L("Copy"), attributes: [
+                .font: NSFont.systemFont(ofSize: 11), .link: url, .foregroundColor: NSColor.linkColor,
+            ]))
+        }
+        storage.append(NSAttributedString(string: "\n", attributes: [.font: heading]))
+        let text = String(body.prefix(200_000))
+        let highlighted = color == .textColor ? RichPreview.highlightedJSON(text, font: Self.previewFont) : nil
+        storage.append(highlighted ?? NSAttributedString(string: text, attributes: [.font: Self.previewFont, .foregroundColor: color]))
+        if scroll { previewText.scrollRangeToVisible(NSRange(location: start, length: min(storage.length - start, 2_000))) }
     }
 
     private static let commandLinkScheme = "clipsie-command"
+    private static let decoderLinkScheme = "clipsie-decoder"
+    private static let copyLinkScheme = "clipsie-copy"
 
     private func suggestionsLine(for reps: [Representation]) -> NSAttributedString? {
         let subject = CommandSubject(reps)
         let fitting = commands.filter {
-            $0.steps == nil && $0.input == .item && ($0.match != nil || $0.types != nil) && $0.applies(to: subject, sourceApp: nil)
+            $0.suggest && $0.steps == nil && $0.input == .item && $0.applies(to: subject, sourceApp: nil)
         }
         let suggested = CommandUsage.arranged(fitting, in: PaletteKind.commands.rawValue).prefix(3)
-        guard !suggested.isEmpty else { return nil }
+        let decoders = (subject.text?.utf8.count ?? .max) <= 1_000_000 ? self.decoders.filter { $0.applies(to: subject, sourceApp: nil) } : []
+        let links = suggested.map { (command: $0, scheme: Self.commandLinkScheme) } + decoders.map { (command: $0, scheme: Self.decoderLinkScheme) }
+        guard !links.isEmpty else { return nil }
         let small = NSFont.systemFont(ofSize: 11)
         let line = NSMutableAttributedString(string: L("Suggested:") + " ", attributes: [.font: small, .foregroundColor: NSColor.labelColor])
-        for (index, command) in suggested.enumerated() {
+        for (index, (command, scheme)) in links.enumerated() {
             var components = URLComponents()
-            components.scheme = Self.commandLinkScheme
+            components.scheme = scheme
             components.path = command.name
             guard let url = components.url else { continue }
             if index > 0 { line.append(NSAttributedString(string: " · ", attributes: [.font: small, .foregroundColor: NSColor.labelColor])) }
@@ -1311,9 +1369,26 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSTab
     }
 
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
-        guard let url = link as? URL, url.scheme == Self.commandLinkScheme else { return false }
-        guard let name = URLComponents(url: url, resolvingAgainstBaseURL: false)?.path,
-              let command = commands.first(where: { $0.name == name }), let id = selectedID else {
+        guard let url = link as? URL, let scheme = url.scheme,
+              [Self.commandLinkScheme, Self.decoderLinkScheme, Self.copyLinkScheme].contains(scheme) else { return false }
+        let name = URLComponents(url: url, resolvingAgainstBaseURL: false)?.path
+        if scheme == Self.copyLinkScheme {
+            if let index = name.flatMap({ Int($0) }), decodedValues.indices.contains(index) {
+                actions?.copyText(decodedValues[index])
+            } else {
+                NSSound.beep()
+            }
+            return true
+        }
+        if scheme == Self.decoderLinkScheme {
+            if let decoder = decoders.first(where: { $0.name == name }), let text = decoderText {
+                runDecoder(decoder, on: text)
+            } else {
+                NSSound.beep()
+            }
+            return true
+        }
+        guard let command = commands.first(where: { $0.name == name }), let id = selectedID else {
             NSSound.beep()
             return true
         }

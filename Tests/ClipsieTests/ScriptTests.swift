@@ -71,6 +71,33 @@ final class BuiltInScriptTests {
                 == "ERROR done")
     }
 
+    @Test func decoders() async throws {
+        let jwtDecoder = try builtIn("JWT")
+        let urlDecoder = try builtIn("URL parameters")
+        let jsonDecoder = try builtIn("JSON, formatted")
+        let jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIiwiZXhwIjoxMDAwMDAwMDAwfQ.c2lnbmF0dXJl"
+        guard case .success(.text(let claims, let title)) = await evaluate(jwtDecoder, jwt, engine: .decoders) else {
+            Issue.record("JWT decoder failed")
+            return
+        }
+        #expect(claims.contains("\"alg\": \"HS256\"") && claims.contains("\"exp\": 1000000000"))
+        #expect(title?.hasPrefix("exp ") == true)
+        let stamp = try #require(text(await evaluate(try builtIn("Unix timestamp"), " 1700000000\n", engine: .decoders)))
+        #expect(stamp.hasSuffix("\n2023-11-14T22:13:20Z"))
+        #expect(stamp.range(of: #"^2023-11-1[45]T\d\d:\d\d:20(Z|[+-]\d\d:\d\d)\n"#, options: .regularExpression) != nil)
+        #expect(text(await evaluate(try builtIn("Unix timestamp"), "1700000000123", engine: .decoders))?.hasSuffix("\n2023-11-14T22:13:20.123Z") == true)
+        #expect(text(await evaluate(try builtIn("URL parameters"), "https://x.com/a?q=hello%20world&b=a+b&flag#top", engine: .decoders))
+                == "q = hello world\nb = a b\nflag =")
+        guard case .success(.nothing) = await evaluate(urlDecoder, "https://x.com/a", engine: .decoders) else {
+            Issue.record("a link without parameters must show nothing")
+            return
+        }
+        #expect(text(await evaluate(try builtIn("Base64, decoded"), "aGVsbG8gd29ybGQ=", engine: .decoders)) == "hello world")
+        #expect(text(await evaluate(try builtIn("JSON, formatted"), #"{"a":1,"b":[2]}"#, engine: .decoders))
+                == "{\n  \"a\": 1,\n  \"b\": [\n    2\n  ]\n}")
+        #expect(text(await evaluate(jsonDecoder, "{\n  \"a\": 1\n}", engine: .decoders)) == "{\n  \"a\": 1\n}")
+    }
+
     @Test func calculatorPlugin() async throws {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("Resources/plugins/calc.js")

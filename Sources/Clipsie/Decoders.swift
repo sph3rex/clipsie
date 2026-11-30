@@ -1,65 +1,54 @@
 import Foundation
 
 enum Decoders {
-    struct Section: Equatable {
-        let title: String
-        let body: String
+    enum Format: String, CaseIterable {
+        case json, jwt, timestamp, base64
     }
 
-    static func sections(for raw: String, now: Date = Date(), timeZone: TimeZone = .current) -> [Section] {
+    static func formats(of raw: String) -> Set<Format> {
+        var result: Set<Format> = []
+        if isJSON(raw) { result.insert(.json) }
+        if let text = token(raw) {
+            if isJWT(text) { result.insert(.jwt) }
+            if isTimestamp(text) { result.insert(.timestamp) }
+        }
+        if raw.utf8.count <= 100_000, isBase64(raw.filter { !$0.isWhitespace }) { result.insert(.base64) }
+        return result
+    }
+
+    static func isJSON(_ text: String) -> Bool {
+        guard let first = text.first(where: { !$0.isWhitespace }), let last = text.last(where: { !$0.isWhitespace }),
+              (first == "{" && last == "}") || (first == "[" && last == "]") else { return false }
+        guard text.utf8.count <= 1_000_000 else { return true }
+        return (try? JSONSerialization.jsonObject(with: Data(text.utf8))) != nil
+    }
+
+    private static func token(_ raw: String) -> String? {
+        guard raw.utf8.count <= 100_000 else { return nil }
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, text.count <= 20_000, !text.contains(where: \.isWhitespace) else { return [] }
-        let section = jwt(text, now: now) ?? timestamp(text, timeZone: timeZone) ?? urlParameters(text) ?? base64(text)
-        return section.map { [$0] } ?? []
+        guard !text.isEmpty, text.count <= 20_000, !text.contains(where: \.isWhitespace) else { return nil }
+        return text
     }
 
-    static func jwt(_ text: String, now: Date) -> Section? {
+    private static func isJWT(_ text: String) -> Bool {
         let parts = text.split(separator: ".", omittingEmptySubsequences: false)
-        guard text.hasPrefix("eyJ"), parts.count == 3,
-              let header = object(base64URL(parts[0])), let payload = object(base64URL(parts[1])),
-              let headerText = pretty(header), let payloadText = pretty(payload) else { return nil }
-        var title = L("JWT")
-        if let expiry = (payload["exp"] as? NSNumber)?.doubleValue {
-            let date = Date(timeIntervalSince1970: expiry)
-            let relative = relativeFormatter.localizedString(for: date, relativeTo: now)
-            title += " · " + (date < now ? L("expired %@", relative) : L("expires %@", relative))
-        }
-        return Section(title: title, body: headerText + "\n" + payloadText)
+        return text.hasPrefix("eyJ") && parts.count == 3 && isObject(base64URL(parts[0])) && isObject(base64URL(parts[1]))
     }
 
-    static func timestamp(_ text: String, timeZone: TimeZone) -> Section? {
-        guard text.allSatisfy({ $0.isASCII && $0.isNumber }), let value = Double(text) else { return nil }
-        let milliseconds = text.count == 12 || text.count == 13
-        guard milliseconds || text.count == 9 || text.count == 10 else { return nil }
-        let seconds = milliseconds ? value / 1000 : value
-        guard (978_307_200...4_102_444_800).contains(seconds) else { return nil }
-        let date = Date(timeIntervalSince1970: seconds)
-        func format(_ zone: TimeZone) -> String {
-            let formatter = ISO8601DateFormatter()
-            formatter.timeZone = zone
-            formatter.formatOptions = milliseconds ? [.withInternetDateTime, .withFractionalSeconds] : [.withInternetDateTime]
-            return formatter.string(from: date)
-        }
-        return Section(title: L("Unix timestamp"), body: format(timeZone) + "\n" + format(TimeZone(identifier: "UTC")!))
+    private static func isTimestamp(_ text: String) -> Bool {
+        guard text.allSatisfy({ $0.isASCII && $0.isNumber }), let value = Double(text),
+              [9, 10, 12, 13].contains(text.count) else { return false }
+        return (978_307_200...4_102_444_800).contains(text.count > 10 ? value / 1000 : value)
     }
 
-    static func urlParameters(_ text: String) -> Section? {
-        guard let components = URLComponents(string: text), ["http", "https"].contains(components.scheme?.lowercased() ?? ""),
-              let items = components.queryItems, !items.isEmpty else { return nil }
-        return Section(title: L("URL parameters"), body: items.map { "\($0.name) = \($0.value ?? "")" }.joined(separator: "\n"))
-    }
-
-    static func base64(_ text: String) -> Section? {
+    private static func isBase64(_ text: String) -> Bool {
         guard text.count >= 12, text.count % 4 == 0,
               text.range(of: "^[A-Za-z0-9+/]+={0,2}$", options: .regularExpression) != nil,
               text.contains(where: { $0.isNumber || "+/=".contains($0) }),
-              let data = Data(base64Encoded: text), let decoded = String(data: data, encoding: .utf8),
-              !decoded.isEmpty, decoded.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) || "\n\r\t".unicodeScalars.contains($0) })
-        else { return nil }
-        return Section(title: L("Base64, decoded"), body: decoded)
+              let data = Data(base64Encoded: text), let decoded = String(data: data, encoding: .utf8), !decoded.isEmpty
+        else { return false }
+        return decoded.unicodeScalars.allSatisfy { !CharacterSet.controlCharacters.contains($0) || "\n\r\t".unicodeScalars.contains($0) }
     }
-
-    private static let relativeFormatter = RelativeDateTimeFormatter()
 
     private static func base64URL(_ part: Substring) -> Data? {
         var text = part.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
@@ -67,14 +56,8 @@ enum Decoders {
         return Data(base64Encoded: text)
     }
 
-    private static func object(_ data: Data?) -> [String: Any]? {
-        data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-    }
-
-    private static func pretty(_ object: [String: Any]) -> String? {
-        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-        else { return nil }
-        return String(decoding: data, as: UTF8.self)
+    private static func isObject(_ data: Data?) -> Bool {
+        data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } != nil
     }
 }
 

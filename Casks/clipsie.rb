@@ -13,6 +13,7 @@ cask "clipsie" do
   depends_on macos: :ventura
 
   app "Clipsie.app"
+  binary "#{appdir}/Clipsie.app/Contents/MacOS/Clipsie", target: "clipsie"
 
   postflight_steps do
     run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{appdir}}/Clipsie.app"], must_succeed: false

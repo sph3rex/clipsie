@@ -140,10 +140,20 @@ struct Config: Codable {
         guard let object = try JSONSerialization.jsonObject(with: Data(contentsOf: AppPaths.config)) as? [String: Any] else {
             throw StoreError(description: "config.json doesn't contain a JSON object")
         }
+        try setting(key, to: value, in: object).write(to: AppPaths.config, options: .atomic)
+    }
+
+    static func setting(_ key: String, to value: Any, in object: [String: Any]) throws -> Data {
+        guard try defaults()[key] != nil else { throw StoreError(description: "unknown setting “\(key)”") }
         var updated = object
         updated[key] = value
-        try JSONSerialization.data(withJSONObject: updated, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-            .write(to: AppPaths.config, options: .atomic)
+        let data = try JSONSerialization.data(withJSONObject: updated, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+        _ = try JSONDecoder().decode(Config.self, from: data)
+        return data
+    }
+
+    static func defaults() throws -> [String: Any] {
+        try JSONSerialization.jsonObject(with: JSONEncoder().encode(Config())) as? [String: Any] ?? [:]
     }
 
     static func load() throws -> Config {

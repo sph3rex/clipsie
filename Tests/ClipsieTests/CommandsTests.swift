@@ -63,6 +63,13 @@ struct CommandsFileTests {
     @Test func builtInCommandsDecode() throws {
         let commands = try JSONDecoder().decode([UserCommand].self, from: Data(UserCommand.builtInCommandsJSON.utf8))
         #expect(commands.contains { $0.name == "Paste with secrets redacted" && !$0.saveOutput })
+        let parameters = try #require(commands.first { $0.name == "URL parameters" })
+        func link(_ text: String) -> CommandSubject {
+            CommandSubject([Representation(itemIndex: 0, type: "public.utf8-plain-text", data: Data(text.utf8))])
+        }
+        #expect(parameters.applies(to: link("https://x.com/a?b=1"), sourceApp: nil))
+        #expect(!parameters.applies(to: link("https://x.com/a"), sourceApp: nil))
+        #expect(!parameters.applies(to: link("what? yes"), sourceApp: nil))
     }
 }
 

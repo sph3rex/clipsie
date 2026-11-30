@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, HistoryActions {
     @MainActor
     static func main() {
+        if let status = CLI.run(Array(CommandLine.arguments.dropFirst())) { exit(status) }
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
@@ -24,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Histor
     private var statusItem: NSStatusItem!
     private var menuTargetApp: NSRunningApplication?
     private var isImporting = false
+    private var answeredRequests: [String] = []
     private var lastCopy: (id: Int64, text: String, app: String?, at: Date)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -52,6 +54,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Histor
         paster.onClipboardWritten = { [weak self] in self?.monitor.skipCurrentChange() }
         monitor.onCapture = { [weak self] capture in self?.handleCapture(capture) }
         monitor.onIgnoreChanged = { [weak self] in self?.updateStatusIcon() }
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(commandLineRequest(_:)), name: CLI.request,
+                                                            object: nil, suspensionBehavior: .deliverImmediately)
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         let menu = NSMenu()
@@ -106,6 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Histor
         }
         ScriptEngine.commands.reset()
         ScriptEngine.plugins.reset()
+        ScriptEngine.decoders.reset()
         monitor.maxItemBytes = config.maxItemBytes
         monitor.ignoredApps = Set(config.ignoredApps)
         monitor.start(interval: config.pollInterval)
@@ -119,6 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Histor
             return shortcut
         }
         history.commands = commands.filter { $0.type == .menu }
+        history.decoders = commands.filter { $0.type == .preview }
         activeTransforms = activeTransforms.compactMap { old in commands.first { $0.name == old.name } }
         history.activeTransforms = activeTransforms.map(\.name)
         history.showsPreview = config.showPreview
@@ -820,6 +826,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Histor
             ? L("When Clipsie quits, delete everything.")
             : L("When Clipsie quits, delete everything except items tagged %@.", config.keepTagsOnQuit.joined(separator: ", "))
         menu.addItem(.separator())
+        addMenuItem(to: menu, L("About Clipsie"), #selector(showAbout))
         addMenuItem(to: menu, L("Quit"), #selector(NSApplication.terminate(_:)), target: NSApp)
     }
 
@@ -948,12 +955,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Histor
         panel.allowedContentTypes = [.json]
         panel.message = L("Choose a file made with Export as JSON…. Items you already have are merged, not duplicated.")
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        runImport(from: url) { [weak self] result in
+            switch result {
+            case .success(let report):
+                let alert = NSAlert()
+                alert.messageText = L("Import finished")
+                alert.informativeText = report
+                NSApp.activate(ignoringOtherApps: true)
+                alert.runModal()
+            case .failure(let error):
+                self?.showError(L("Import failed"), "\(error)")
+            }
+        }
+    }
+
+    private func runImport(from url: URL, completion: @escaping (Result<String, Error>) -> Void) {
+        guard !isImporting else {
+            completion(.failure(StoreError(description: L("Importing…"))))
+            return
+        }
         isImporting = true
         HistoryImport.run(from: url, into: store, maxItemBytes: config.maxItemBytes) { [weak self] result in
             guard let self else { return }
             self.isImporting = false
-            switch result {
-            case .success(let summary):
+            completion(result.map { summary in
                 self.store.prune(maxItems: self.config.maxItems)
                 self.ocr.backfill(again: true)
                 self.history.refreshIfVisible()
@@ -962,15 +987,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Histor
                     lines.append(L("%@ skipped: %@", String(count), reason))
                 }
                 lines.append(L("History keeps at most %@ unpinned items (maxItems), so the oldest imported ones may have been dropped from it. Tagged items are kept in Tagged.", String(self.config.maxItems)))
-                let alert = NSAlert()
-                alert.messageText = L("Import finished")
-                alert.informativeText = lines.joined(separator: "\n")
-                NSApp.activate(ignoringOtherApps: true)
-                alert.runModal()
-            case .failure(let error):
-                self.showError(L("Import failed"), "\(error)")
+                return lines.joined(separator: "\n")
+            })
+        }
+    }
+
+    @objc private func commandLineRequest(_ notification: Notification) {
+        guard let info = notification.userInfo as? [String: String], let id = info["id"], !answeredRequests.contains(id) else { return }
+        answeredRequests = Array((answeredRequests + [id]).suffix(50))
+        CLI.answer(id, done: false)
+        let finish = { (result: Result<String, Error>) in
+            switch result {
+            case .success(let message): CLI.answer(id, done: true, message: message)
+            case .failure(let error): CLI.answer(id, done: true, ok: false, message: "\(error)")
             }
         }
+        switch info["command"] {
+        case "show"?:
+            if !history.isVisible { toggleHistory() }
+            finish(.success(""))
+        case "reload"?:
+            reloadSettings()
+            finish(.success(""))
+        case "import"?:
+            guard let path = info["path"] else { return finish(.failure(StoreError(description: "no file"))) }
+            runImport(from: URL(fileURLWithPath: path), completion: finish)
+        case "export"?:
+            guard let path = info["path"] else { return finish(.failure(StoreError(description: "no file"))) }
+            NSApp.activate(ignoringOtherApps: true)
+            let alert = NSAlert()
+            alert.messageText = L("Export your clipboard history?")
+            alert.informativeText = L("A command-line request (clipsie export) wants to write your whole clipboard history to %@.", path) + "\n\n"
+                + L("The file isn't encrypted and may contain passwords or other secrets you copied.") + " "
+                + L("Allow it only if you ran this command yourself.")
+            alert.addButton(withTitle: L("Export"))
+            alert.addButton(withTitle: L("Cancel"))
+            guard alert.runModal() == .alertFirstButtonReturn else {
+                return finish(.failure(StoreError(description: "The export was cancelled in Clipsie.")))
+            }
+            store.exportJSON(to: URL(fileURLWithPath: path), allFormats: info["allFormats"] == "1") { result in
+                finish(result.map { "Exported \($0) items to \(path). The file isn't encrypted." })
+            }
+        default:
+            finish(.failure(StoreError(description: "This version of Clipsie doesn't know “\(info["command"] ?? "")”.")))
+        }
+    }
+
+    @objc private func showAbout() {
+        NSApp.activate(ignoringOtherApps: true)
+        let center = NSMutableParagraphStyle()
+        center.alignment = .center
+        let small: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.labelColor, .paragraphStyle: center]
+        let credits = NSMutableAttributedString(string: L("A clipboard manager for macOS. Your history is encrypted and stays on your Mac.") + "\n\n", attributes: small)
+        if let url = URL(string: "https://github.com/sph3rex/clipsie") {
+            var link = small
+            link[.link] = url
+            credits.append(NSAttributedString(string: "github.com/sph3rex/clipsie", attributes: link))
+        }
+        credits.append(NSAttributedString(string: "\n" + L("MIT License") + "\n\n" + L("Data folder: %@", AppPaths.support.path), attributes: small))
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: credits, .version: ""])
     }
 
     @objc private func openConfig() { NSWorkspace.shared.open(AppPaths.config) }
