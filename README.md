@@ -66,7 +66,7 @@ Press <kbd>⌘</kbd><kbd>⇧</kbd><kbd>V</kbd> anywhere (or click the menu bar i
 | <kbd>↩</kbd> / <kbd>⇧</kbd><kbd>↩</kbd> | paste / paste as plain text |
 | <kbd>⌘</kbd><kbd>1</kbd> … <kbd>⌘</kbd><kbd>9</kbd> | paste item 1…9 |
 | <kbd>⌘</kbd><kbd>C</kbd> | copy without pasting |
-| <kbd>⇧</kbd><kbd>↑</kbd> <kbd>⇧</kbd><kbd>↓</kbd>, <kbd>⌘</kbd>-click | select several items; <kbd>↩</kbd> pastes their text together, in the order you picked them (images give their recognized text), and commands run on each of them |
+| <kbd>⇧</kbd><kbd>↑</kbd> <kbd>⇧</kbd><kbd>↓</kbd>, <kbd>⌘</kbd>-click | select several items; <kbd>↩</kbd> pastes them in the order you picked them, and commands run on each of them. Text is pasted together; when images are among them, the items are pasted one after another, images as images. <kbd>⇧</kbd><kbd>↩</kbd> (or right-click → **Paste as Plain Text**) pastes only text, images giving their recognized text |
 | <kbd>⌘</kbd><kbd>P</kbd> | pin to the top |
 | <kbd>⌘</kbd>-drag | move an item in History, Images or Tagged (for pinned items this sets their order), or a command, generator or sequence in its palette: the ones you drag stay on top in your order, the rest stay ranked by use (`moveItemModifiers`) |
 | <kbd>⌘</kbd><kbd>I</kbd> / <kbd>⌘</kbd><kbd>L</kbd> | toggle the `important` tag / edit tags |
@@ -193,6 +193,28 @@ return { value: hex, title: `${m[1]} = 0x${hex}` };
 ```
 
 **Any other language:** an executable file (`chmod +x`) gets the search text on standard input and in `$CLIP_QUERY`, and prints the value on the first line and an optional title on the second; a non-zero exit or empty output means no row. These run as normal programs, not sandboxed, and on every search, so keep them fast and only install ones you trust.
+
+## Using other tools with Clipsie
+
+A command can run any program on your Mac (`"command"` instead of `"script"`), and anything a program copies lands in your history. That's enough to plug macOS's own tools into Clipsie.
+
+### Screenshots
+
+Clipsie keeps screenshots you copy, and recognizes the text in them. Press <kbd>⌃</kbd><kbd>⇧</kbd><kbd>⌘</kbd><kbd>4</kbd> and drag over an area: macOS copies it, and Clipsie records it like any other image. No extra permission is needed, because macOS takes the screenshot. The key can be changed in System Settings → Keyboard → Keyboard Shortcuts → Screenshots.
+
+To start it from a Clipsie shortcut instead, add a command that runs `screencapture`:
+
+```json
+{"name": "Screenshot an area", "input": "none", "output": "none", "command": "screencapture -i -c || true", "timeout": 120, "globalShortcut": "cmd+shift+2"}
+```
+
+To capture the same area again and again without dragging, give `screencapture` the area as `x,y,width,height`, in points from the top left of the main screen. While you drag with <kbd>⌃</kbd><kbd>⇧</kbd><kbd>⌘</kbd><kbd>4</kbd>, macOS shows the position and the size next to the pointer:
+
+```json
+{"name": "Screenshot the dashboard", "input": "none", "output": "none", "command": "screencapture -x -c -R 100,200,800,600", "globalShortcut": "cmd+shift+1"}
+```
+
+`-x` skips the shutter sound. `"timeout": 120` gives you time to drag; without it Clipsie stops a command after 10 seconds. Because Clipsie starts `screencapture` here, macOS asks to give Clipsie the **Screen Recording** permission; without it, the picture shows only the desktop, without windows.
 
 ## Settings
 

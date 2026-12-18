@@ -353,10 +353,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Histor
         deliverPaste(to: target)
     }
 
-    func pasteItems(_ ids: [Int64], target: NSRunningApplication?) {
-        let items = ids.compactMap { id -> (id: Int64, text: String, reps: [Representation])? in
-            let reps = store.representations(for: id)
-            return (Content.text(reps) ?? store.ocrText(for: id)).map { (id: id, text: $0, reps: reps) }
+    func pasteItems(_ ids: [Int64], plainText: Bool, target: NSRunningApplication?) {
+        let all = ids.map { (id: $0, reps: store.representations(for: $0)) }
+        if !plainText, activeTransforms.isEmpty, !wantsPlainText(target), all.contains(where: { Content.imageData($0.reps) != nil }) {
+            pasteOneByOne(all.map { $0.reps }, target: target)
+            return
+        }
+        let items = all.compactMap { item -> (id: Int64, text: String, reps: [Representation])? in
+            (Content.text(item.reps) ?? store.ocrText(for: item.id)).map { (id: item.id, text: $0, reps: item.reps) }
         }
         transformEach(items[...], done: []) { [weak self] texts in
             guard let self, let texts, !texts.isEmpty,
@@ -365,6 +369,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Histor
                 return
             }
             self.deliverPaste(to: target)
+        }
+    }
+
+    private func pasteOneByOne(_ items: [[Representation]], target: NSRunningApplication?) {
+        let separator = config.multiPasteSeparator
+        var actions: [Paster.Action] = []
+        for reps in items where !reps.isEmpty {
+            if !actions.isEmpty, !separator.isEmpty {
+                actions.append(.paste([Representation(itemIndex: 0, type: Content.utf8Type, data: Data(separator.utf8))]))
+            }
+            actions.append(.paste(reps))
+        }
+        if history.isVisible { history.hide() }
+        if NSApp.isActive { NSApp.hide(nil) }
+        let name = L("Paste %@ Items", String(items.count))
+        paster.run(actions, in: target, stepDelay: Double(config.sequenceStepDelayMs) / 1000) { [weak self] problem in
+            if let problem { self?.showError(L("“%@” stopped", name), problem) }
         }
     }
 

@@ -9,7 +9,7 @@ protocol HistoryActions: AnyObject {
     func copy(itemID: Int64)
     func pasteText(_ text: String, target: NSRunningApplication?)
     func copyText(_ text: String)
-    func pasteItems(_ ids: [Int64], target: NSRunningApplication?)
+    func pasteItems(_ ids: [Int64], plainText: Bool, target: NSRunningApplication?)
     func run(_ command: UserCommand, itemIDs: [Int64], target: NSRunningApplication?)
     func setSearchMode(_ mode: SearchMode)
     func saveSequence(name: String, steps: String, replacing original: String?)
@@ -1116,7 +1116,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSTab
             actions?.pasteText(result.value, target: targetApp)
         } else if selectionOrder.count > 1 {
             hide()
-            actions?.pasteItems(selectionOrder, target: targetApp)
+            actions?.pasteItems(selectionOrder, plainText: plainText, target: targetApp)
         } else {
             pasteSelected(plainText: plainText)
         }
@@ -1919,6 +1919,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSTab
         let id = ids[index]
         if selectionOrder.count > 1 {
             menu.addItem(menuItem(L("Paste %@ Items", String(selectionOrder.count)), #selector(menuPasteAll)))
+            menu.addItem(menuItem(L("Paste as Plain Text"), #selector(menuPastePlain)))
             menu.addItem(menuItem(L("Delete %@ Items from This List", String(selectionOrder.count)), #selector(menuDelete)))
             menu.addItem(menuItem(L("Save as Sequence…"), #selector(menuSaveSequence)))
             addCommandItems(to: menu, for: selectionOrder)
@@ -1989,7 +1990,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate, NSTab
 
     @objc private func menuPaste() { pasteSelected(plainText: false) }
     @objc private func menuPasteAll() { activateSelected(plainText: false) }
-    @objc private func menuPastePlain() { pasteSelected(plainText: true) }
+    @objc private func menuPastePlain() { activateSelected(plainText: true) }
     @objc private func menuCopy() { copySelected() }
     @objc private func menuTogglePin() { togglePinSelected() }
     @objc private func menuDelete() { deleteSelected() }
